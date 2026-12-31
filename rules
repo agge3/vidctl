@@ -1,0 +1,10 @@
+# ~/.config/vidrec/rules
+
+# xxx not impl - assign name by active window title
+
+# glob=subdir (relative to VIDEO_ROOT), matched case-insensitively
+# against window class, then title. First match wins; no match -> misc
+firefox=linux
+*wezterm*=linux
+steam_app_*=games
+*fallout4*=games

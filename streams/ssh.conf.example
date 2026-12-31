@@ -1,0 +1,18 @@
+# vidctl stream ssh - keys left out inherit [record] from vidrec.conf
+[stream]
+; bitrate=: ffmpeg paces packets at 30 Mb/s instead of line-rate bursts (keyframes were the bursts)
+; udp://<viewer-ip>:9000?pkt_size=1316&bitrate=30000000
+url          =
+container    = mpegts
+resolution   = 1920x1080           ; scaled on the GPU before encode
+fps          = 30                  ; an even 30 beats an uneven 60
+codec        = h264                ; the viewer hw-decodes it
+bitrate_kbps = 25000               ; free on wired LAN
+framerate_mode = cfr               ; constant frame timing (gsr defaults to vfr); old script had -fps_mode cfr
+keyint       = 1                   ; a lost packet heals within 1 s instead of 2
+audio        =                     ; video only
+; buffer_size: 4 MB socket buffer absorbs bursts (needs the viewer's net.core.rmem_max >= 4194304)
+; fifo_size: 16000 x 188 B ~= 1 s at 25 Mb/s -> the viewer can never fall more than ~1 s behind (no skew)
+; ssh -tt -o BatchMode=yes -o ConnectTimeout=2 <user>@<viewer-ip> "DISPLAY=:0 mpv --profile=low-latency --hwdec=auto --no-cache --no-audio --framedrop=decoder+vo 'udp://@:9000?buffer_size=4194304&fifo_size=16000&overrun_nonfatal=1'"
+viewer       =
+# -tt: closing the stream hangs up ssh, which closes mpv on the viewer; closing mpv there stops the stream

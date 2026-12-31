@@ -1,0 +1,12 @@
+# vidctl stream twitch - cp to twitch.conf; export TWITCH_KEY (never commit the key)
+[stream]
+url          = rtmp://live.twitch.tv/app/${TWITCH_KEY}
+container    = flv
+resolution   = 1920x1080
+fps          = 60
+codec        = h264
+bitrate_kbps = 6000                ; Twitch ingest cap
+framerate_mode = cfr               ; Twitch expects constant frame rate
+keyint       = 2                   ; Twitch requires keyframes every 2 s
+encoder      = cpu                 ; bitrate-starved: x264 clearly beats VCN here
+audio        = default_output|default_input   ; Twitch plays one track only: | mixes into one

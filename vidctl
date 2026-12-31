@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))   # works via ~/.local/bin symlink
+
+from vidrec import backends, config, proc, sessions, supervisor # noqa: E402
+from vidrec.api import VidctlError # noqa: E402
+from vidrec.app import App # noqa: E402
+from vidrec.logger import LOG_DIR, logger # noqa: E402
+
+USAGE = "usage: vidctl [on | off | rec | clip [secs] | stream [target] | status]"
+# _watch: internal. SEE: App.watch_stream
+COMMANDS = {
+    "on",
+    "off",
+    "rec",
+    "clip",
+    "stream",
+    "status",
+    "_watch"
+}
+
+def main(argv: list[str]) -> int:
+    if not argv or not argv[0]:
+        print("ERROR: invalid command syntax", file=sys.stderr)
+        print(USAGE)
+        return 1
+
+    cmd = argv.pop(0)
+
+    if cmd not in COMMANDS:
+        print(f"ERROR: command not found: {cmd}", file=sys.stderr)
+        print(USAGE)
+        return 1
+
+    # at most one argument: clip [secs], stream [target], _watch NAME
+    if len(argv) > 1:
+        print(f"ERROR: invalid command arguments: {argv}", file=sys.stderr)
+        print(USAGE)
+        return 1
+
+    app = None
+
+    try:
+        rt = os.environ.get("XDG_RUNTIME_DIR")
+        if not rt:
+            raise VidctlError("XDG_RUNTIME_DIR is not set")
+
+        run = Path(rt) / "vidrec"
+        session = sessions.detect()
+        cfg = config.load(session.name)
+        logger.trace("vidctl %s: session %s, config %s, backend %s, runtime %s, logs %s",
+                     " ".join([cmd, *argv]), session.name, config.CONF_DIR, cfg.backend, run, LOG_DIR)
+
+        if not cfg.video_root.is_dir():
+            # dir must exist, so an unmounted drive doesn't silently mkdir
+            raise VidctlError(f"video_root {cfg.video_root} must exist")
+
+        # runtime dir is tmpfs: gone after every reboot/logout
+        run.mkdir(parents=True, exist_ok=True)
+
+        # same filesystem as targets: moves are renames
+        stage = cfg.video_root / ".staging"
+        stage.mkdir(exist_ok=True)
+
+        app = App(cfg, backends.get(cfg.backend)(run, stage), session, run)
+
+        if cmd == "_watch":                      # the supervisor's hook when a viewer exits
+            app.watch_stream(argv)
+            return 0
+        with proc.lock(run / "lock"):            # serialize hotkey presses
+            match cmd:
+                case "on":
+                    app.on()
+                case "off":
+                    app.off()
+                case "rec":
+                    app.rec()
+                case "clip":
+                    app.clip(argv)
+                case "stream":
+                    app.stream(argv)
+                case "status":
+                    app.status()
+    except VidctlError as e:
+        logger.error("vidctl %s failed: %s", cmd, e)
+        if app:
+            app.notify(f"vidctl {cmd} failed: {e}")
+        return 1
+    except Exception:                            # a bug: keep the traceback, in the log file too
+        logger.critical("vidctl %s crashed", cmd, exc_info=True)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["_supervise"]:
+        sys.exit(supervisor.serve())
+    sys.exit(main(sys.argv[1:]))

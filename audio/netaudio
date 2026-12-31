@@ -1,0 +1,464 @@
+#!/usr/bin/env python3
+"""netaudio: one PipeWire bus shared over ROC by every node on LAN.
+
+    netaudio [install]   validate; write the drop-in if it's missing, OK if it's installed and up
+    netaudio clean       remove the drop-in
+
+Drop apps into netaudio-send; route netaudio-recv-stream to your device once (pavucontrol).
+Same script and NETAUDIO_PEERS on every node; it finds itself by its own addresses.
+
+Run as sudo to install system-wide.
+"""
+import ipaddress
+import json
+import os
+import pwd
+import subprocess
+import sys
+from pathlib import Path
+
+MOD_NAME = "netaudio"
+USAGE = f"usage: {MOD_NAME} [install | clean]"
+
+# from env. format: `ip1a,ip2a:ip1b,ip2b` 
+# parsed in as list of tuples
+# every node in the mesh: (LAN address, WireGuard address, ...)
+NETAUDIO_PEERS = None
+
+PIPEWIRE_CONF = None
+
+# root install: the user who ran sudo; run() executes commands as them (their PipeWire session)
+SUDO_USER = None
+
+# node names: what you see in pavucontrol, and what the checks look for
+SEND = f"{MOD_NAME}-send"
+RECV = f"{MOD_NAME}-recv"
+RECV_STREAM = f"{RECV}-stream"
+TO_PREFIX = f"{MOD_NAME}-to-"
+FROM_PREFIX = f"{MOD_NAME}-from-"
+
+STEREO = ["FL", "FR"]
+
+# each peer gets 3 UDP ports (source, repair, control) from its position in NETAUDIO_PEERS:
+# NETAUDIO_PEERS[i] is received on NETAUDIO_BASE_PORT + 3*i .. NETAUDIO_BASE_PORT + 3*i + 2, on every node
+NETAUDIO_BASE_PORT = None
+
+FEC = "rs8m"
+# receiver buffer in ms: raise it if a peer drops out (Wi-Fi, WireGuard)
+LATENCY_MS = 200
+
+# netaudio-recv: what this node hears (its own drops + every peer); never sent anywhere
+LOOPBACK = {
+    "audio.position": STEREO,
+    # pavucontrol shows node.description: make it the name
+    "capture.props": {
+        "node.name": RECV,
+        "node.description": RECV,
+        "media.class": "Audio/Sink",
+    },
+    # the one stream you route to your device
+    "playback.props": {
+        "node.name": RECV_STREAM,
+        "node.description": RECV_STREAM,
+    },
+}
+
+# netaudio-send: drop apps here; plays into netaudio-recv and to every peer
+# (stream.rules: one per target, added in install(), so each stream gets its own name)
+COMBINE_STREAM = {
+    "node.name": SEND,
+    "node.description": SEND,
+    "combine.mode": "sink",
+    "combine.props": {
+        "audio.position": STEREO,
+    },
+}
+
+class NetError(Exception): ...
+
+# a peer's 3 UDP ports: where that peer is received, on every node
+def ports(peer):
+    i = NETAUDIO_PEERS.index(peer)
+    base = NETAUDIO_BASE_PORT + 3 * i
+
+    return base, base + 1, base + 2
+
+# netaudio-send -> target: the combine-stream rule that creates (and names) one stream
+def combine_rule(target):
+    # values resolved from target:
+    # netaudio-recv -> netaudio-send-recv-stream, netaudio-to-<lan> -> netaudio-send-to-<lan>-stream
+    # (not "<target>-stream": netaudio-recv-stream is the loopback's output)
+    stream_name = f"{SEND}{target.removeprefix(MOD_NAME)}-stream"
+
+    # final json config block:
+    return {
+        "matches": [
+            # media.class too: only the sink itself, never a stream named like it
+            {"node.name": target, "media.class": "Audio/Sink"},
+        ],
+        "actions": {
+            "create-stream": {
+                "node.name": stream_name,
+                "node.description": stream_name,
+            },
+        },
+    }
+
+# one ROC sender per peer
+def roc_sink(peer, me):
+    # values resolved from peer:
+    sink_name = f"{TO_PREFIX}{peer[0]}"
+    # the peer receives us on our ports
+    source_port, repair_port, control_port = ports(me)
+
+    lan = peer[0]
+    wg = peer[1]
+    out = run(["ip", "-j", "route", "get", lan])  # throws
+    routes = json.loads(out) # throws
+    route = routes[0]
+    # LAN if it's on-link from here (no gateway), else WireGuard
+    remote_ip = wg if "gateway" in route else lan
+
+    # final json config block:
+    return {
+        "sink.name": sink_name,
+        "sink.props": {
+            "node.description": sink_name,
+        },
+        "remote.ip": remote_ip,
+        "remote.source.port": source_port,
+        "remote.repair.port": repair_port,
+        "remote.control.port": control_port,
+        "fec.code": FEC,
+        "audio.position": STEREO,
+    }
+
+# one ROC receiver per peer: its netaudio-send, straight into netaudio-recv
+# (listens on every interface: LAN and WireGuard)
+def roc_source(peer):
+    # values resolved from peer:
+    source_name = f"{FROM_PREFIX}{peer[0]}"
+    source_port, repair_port, control_port = ports(peer)
+
+    # final json config block:
+    return {
+        "source.name": source_name,
+        "source.props": {
+            "node.description": source_name,
+            # pavucontrol's Playback tab labels streams by these; the module sets its own ("roc-source")
+            "media.name": source_name,
+            "application.name": source_name,
+            "target.object": RECV,
+            "node.dont-reconnect": True,
+        },
+        "local.ip": "0.0.0.0",
+        "local.source.port": source_port,
+        "local.repair.port": repair_port,
+        "local.control.port": control_port,
+        "fec.code": FEC,
+        "roc.resampler.profile": "medium",
+        "sess.latency.msec": LATENCY_MS,
+        "audio.position": STEREO,
+    }
+
+def select_conf():
+    """
+    Returns conf file Path.
+    
+    Install as a module in `pipewire.conf.d`. 
+    Selects conf directory on whether root or user install.
+    """
+
+    # man pipewire.conf(5)
+    # $XDG_CONFIG_HOME/pipewire/pipewire.conf
+    # /etc/pipewire/pipewire.conf
+    # /usr/share/pipewire/pipewire.conf
+    # /usr/share/pipewire/pipewire.conf.d/
+    # /etc/pipewire/pipewire.conf.d/
+    # $XDG_CONFIG_HOME/pipewire/pipewire.conf.d/
+
+    if os.geteuid() == 0:
+        # install as root
+        sys_conf = Path("/etc/pipewire/pipewire.conf.d")
+        # conf.d only loads *.conf
+        return sys_conf / f"{MOD_NAME}.conf"
+
+    # install as user
+    path = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
+    user_conf = path / "pipewire/pipewire.conf.d"
+    return user_conf / f"{MOD_NAME}.conf"
+
+def run(args):
+    """Run a command and return its stdout; raise NetError with its stderr if it can't run or fails.
+
+    Under sudo, it runs as SUDO_USER, so pw-dump sees their PipeWire session.
+    """
+    kw = {}
+
+    if SUDO_USER:
+        pw = pwd.getpwnam(SUDO_USER)
+        kw = {
+            "user": pw.pw_uid,
+            "group": pw.pw_gid,
+            # drop root's supplementary groups too
+            "extra_groups": [],
+            # the user's identity and session, not sudo's: PipeWire finds its socket in
+            # XDG_RUNTIME_DIR and its client config under HOME
+            "env": {
+                **os.environ,
+                "HOME": pw.pw_dir,
+                "USER": pw.pw_name,
+                "LOGNAME": pw.pw_name,
+                "XDG_RUNTIME_DIR": f"/run/user/{pw.pw_uid}",
+            },
+        }
+
+    try:
+        p = subprocess.run(args, capture_output=True, text=True, **kw)
+    except OSError as e:
+        raise NetError(f"{args[0]}: {e}") from None
+
+    if p.returncode != 0:
+        raise NetError(f"{' '.join(args)} failed: {p.stderr.strip()}")
+
+    return p.stdout
+
+def graph():
+    """Live PipeWire graph: node name -> id, and (output node, input node) links."""
+    nodes = {}
+    links = set()
+
+    out = run(["pw-dump"])  # throws
+    j = json.loads(out) # throws
+
+    for obj in j:
+        info = obj.get("info") or {}
+
+        if obj.get("type") == "PipeWire:Interface:Node":
+            nodes[(info.get("props") or {}).get("node.name")] = obj["id"]
+        elif obj.get("type") == "PipeWire:Interface:Link":
+            links.add((info.get("output-node-id"), info.get("input-node-id")))
+
+    return nodes, links
+
+def install():
+    try:
+        if not PIPEWIRE_CONF:
+            raise RuntimeError("PIPEWIRE_CONF not set")
+
+        # 1. NETAUDIO_PEERS: every address is an IP
+        for peer in NETAUDIO_PEERS:
+            for ip in peer:
+                try:
+                    ipaddress.ip_address(ip)
+                except ValueError:
+                    raise NetError(f"NETAUDIO_PEERS {peer}: not an IP address: {ip!r}") from None
+
+        # 2. who am I: exactly one NETAUDIO_PEERS entry owns an address on this machine
+        local = set()
+
+        out = run(["ip", "-j", "addr"])  # throws
+        ifaces = json.loads(out) # throws
+
+        for iface in ifaces:
+            for addr in iface.get("addr_info", []):
+                local.add(addr["local"])
+
+        me = [peer for peer in NETAUDIO_PEERS if local & set(peer)]
+
+        if len(me) != 1:
+            raise NetError(f"this machine must match exactly one NETAUDIO_PEERS entry by address, matched: {me or 'none'}")
+
+        peers = [peer for peer in NETAUDIO_PEERS if peer != me[0]]
+        sinks = [f"{TO_PREFIX}{peer[0]}" for peer in peers]
+        sources = [f"{FROM_PREFIX}{peer[0]}" for peer in peers]
+        ours = [SEND, RECV, RECV_STREAM, *sinks, *sources]
+
+        # 3. PipeWire is up (pw-dump connects), and has ROC support
+        nodes, links = graph()
+
+        lib64 = list(Path("/usr").glob("lib*/pipewire-0.3/libpipewire-module-roc-sink.so"))
+        multiarch = list(Path("/usr").glob("lib/*/pipewire-0.3/libpipewire-module-roc-sink.so"))
+
+        if not lib64 and not multiarch:
+            raise NetError("PipeWire's ROC modules are not installed (rebuild pipewire with ROC support)")
+
+        # 4. build this node's config (read-only: each peer's sender resolves its address,
+        #    LAN if on-link, else WireGuard)
+        senders = [roc_sink(peer, me[0]) for peer in peers]
+        receivers = [roc_source(peer) for peer in peers]
+
+        # netaudio-send: one rule (and one named stream) per target
+        rules = [combine_rule(RECV)]
+
+        for sink in sinks:
+            rules.append(combine_rule(sink))
+
+        combine = {
+            **COMBINE_STREAM,
+            "stream.rules": rules,
+        }
+
+        mods = [
+            {
+                "name": "libpipewire-module-loopback",
+                "args": LOOPBACK,
+            },
+        ]
+
+        for sender in senders:
+            mods.append({
+                "name": "libpipewire-module-roc-sink",
+                "args": sender,
+            })
+
+        mods.append({
+            "name": "libpipewire-module-combine-stream",
+            "args": combine,
+        })
+
+        for receiver in receivers:
+            mods.append({
+                "name": "libpipewire-module-roc-source",
+                "args": receiver,
+            })
+
+        # SPA-JSON is a superset of JSON
+        text = ("# generated by netaudio: edit NETAUDIO_PEERS there, not here\n"
+                f"context.modules = {json.dumps(mods, indent=4)}\n")
+
+        # 5a. installed: the file matches what we'd write now, and the live graph is up; then stop
+        if PIPEWIRE_CONF.exists():
+            # changed NETAUDIO_PEERS, or a peer moved between LAN and WireGuard
+            if PIPEWIRE_CONF.read_text() != text:
+                raise NetError(f"{PIPEWIRE_CONF} is out of date: run `netaudio clean`, restart PipeWire, then `netaudio install`")
+
+            for name in ours:
+                if name not in nodes:
+                    raise NetError(f"{PIPEWIRE_CONF} is installed but {name} isn't up (restart PipeWire?)")
+
+            # netaudio-recv's inputs: netaudio-send's stream (required), each netaudio-from-<peer>
+            recv_inputs = {src for src, dst in links if dst == nodes[RECV]}
+
+            for name in sources:
+                recv_inputs.discard(nodes[name])
+
+            if not recv_inputs:
+                raise NetError(f"{SEND} is not linked into {RECV}")
+
+            inputs = {dst for _, dst in links}
+
+            for name in sinks:
+                if nodes[name] not in inputs:
+                    raise NetError(f"{SEND} is not linked into {name}")
+
+            # unverified whether ROC links its stream before a peer sends: warn, don't fail
+            for name in sources:
+                if (nodes[name], nodes[RECV]) not in links:
+                    print(f"WARNING: {name} is not linked into {RECV} (yet: peer not sending?)", file=sys.stderr)
+
+            print(f"OK: installed, {SEND} -> {RECV} + {', '.join(peer[0] for peer in peers)}")
+            return 0
+
+        # 5b. not installed: our node names are free
+        for name in ours:
+            if name in nodes:
+                raise NetError(f"node {name} already exists outside {PIPEWIRE_CONF}")
+
+        # 6. our UDP ports are free (ss: read-only)
+        taken = set()
+
+        out = run(["ss", "-Huln"])  # throws
+
+        for line in out.splitlines():
+            # State Recv-Q Send-Q Local:Port Peer:Port
+            local_port = line.split()[3]
+            port = local_port.rsplit(":", 1)[1]
+            taken.add(port)
+
+        # we listen on every peer's ports (one receiver per peer)
+        for peer in peers:
+            for port in ports(peer):
+                if str(port) in taken:
+                    raise NetError(f"UDP port {port} ({FROM_PREFIX}{peer[0]}) is already in use (ss -ulnp)")
+
+        # all checks passed: write it; the rename is atomic (PipeWire never sees half a file)
+        tmp = PIPEWIRE_CONF.with_suffix(".tmp")
+
+        PIPEWIRE_CONF.parent.mkdir(parents=True, exist_ok=True)
+
+        try:
+            tmp.write_text(text)
+            os.replace(tmp, PIPEWIRE_CONF)
+        finally:
+            # a failed write leaves no .tmp behind (after the rename it's already gone)
+            tmp.unlink(missing_ok=True)
+    except Exception as e:
+        print(f"ERROR: EXCEPTION: {e}", file=sys.stderr)
+        return 1
+
+    via = ", ".join(f"{sender['sink.name']} via {sender['remote.ip']}" for sender in senders)
+    print(f"installed {PIPEWIRE_CONF} ({via}): restart PipeWire, then run netaudio again to validate")
+    return 0
+
+def clean():
+    """Cleans up conf file, and conf directory if only module installed"""
+    if not PIPEWIRE_CONF.exists():
+        print("not installed")
+        return 0
+
+    try:
+        PIPEWIRE_CONF.unlink()
+        p = PIPEWIRE_CONF.parent
+        if not any(p.iterdir()):
+            p.rmdir()
+    except OSError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 1
+
+    print(f"removed {PIPEWIRE_CONF}: restart PipeWire")
+    return 0
+
+if __name__ == "__main__":
+    if len(sys.argv) > 2:
+        print("ERROR: invalid command syntax", file=sys.stderr)
+        print(USAGE)
+        sys.exit(1)
+
+    # root install: commands run as the user who ran sudo (see run)
+    if os.geteuid() == 0:
+        SUDO_USER = os.environ.get("SUDO_USER")
+
+        if not SUDO_USER or SUDO_USER == "root":
+            print("ERROR: USER is root: use sudo from USER for system install", file=sys.stderr)
+            print("ERROR: pipewire is rarely non-userspace, so root USER install is "
+                  "not supported", file=sys.stderr)
+            sys.exit(1)
+
+    peers_str = os.environ.get("NETAUDIO_PEERS")
+    if not peers_str:
+        print(f"NETAUDIO_PEERS is not set or empty in environment")
+        sys.exit(1)
+
+    NETAUDIO_PEERS = [tuple(x.split(",")) for x in peers_str.split(":")]
+    NETAUDIO_BASE_PORT = int(os.environ.get("NETAUDIO_BASE_PORT"))
+
+    try:
+        PIPEWIRE_CONF = select_conf()
+    except Exception as e:
+        print(f"ERROR: EXCEPTION: failed to select conf: {e}", file=sys.stderr)
+        sys.exit(1)
+
+    cmd = "install"
+    if len(sys.argv) > 1 and sys.argv[1]:
+        cmd = sys.argv[1]
+
+    match cmd:
+        case "install":
+            sys.exit(install())
+        case "clean":
+            sys.exit(clean())
+        case _:
+            print(f"ERROR: command not found: {cmd}", file=sys.stderr)
+            print(USAGE)
+            sys.exit(1)

@@ -1,0 +1,9 @@
+# vidctl stream mediamtx - keys left out inherit [record] from vidrec.conf
+[stream]
+url          = rtmp://127.0.0.1:1935/vidctl   ; MediaMTX on this host -> <SRV_DIR>/vidctl.m3u
+container    = flv                 ; rtmp carries flv
+resolution   = 1920x1080
+fps          = 30
+bitrate_kbps = 8000
+keyint       = 2                   ; a new viewer waits at most 2 s for a picture
+audio        = default_output|default_input   ; flv has one audio track: | mixes both into it

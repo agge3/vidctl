@@ -1,0 +1,6 @@
+VOICE_PORT=
+# comma separated, no spaces, no trailing comma
+VOICE_ADDRS=
+
+# interface must be up before we can bind its address
+rc_need="lan wg"

@@ -1,0 +1,9 @@
+node_modules
+dist
+*.key
+*.crt
+server
+openrc/conf.d/*
+!openrc/conf.d/*.example
+public/backgrounds/*
+!public/backgrounds/README.md

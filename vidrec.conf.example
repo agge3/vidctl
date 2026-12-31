@@ -1,0 +1,36 @@
+# ~/.config/vidrec/vidrec.conf
+# Tuned for RX 6950 XT (VCN 3.0) + 31 GB RAM.
+
+[vidctl]
+; must already exist (e.g. a mounted drive); .staging/ goes here too, so moves are renames
+video_root  =
+backend     = gsr                  ; backends/<name>.py
+clip_secs   = 120                  ; default for `vidctl clip`
+date_fmt    = %Y-%m-%d_%H-%M-%S
+embed_title = yes                  ; remux to write title/class into file metadata
+notify      = yes
+stream      = mediamtx             ; default for `vidctl stream` -> streams/mediamtx.conf
+
+[monitor]                          ; capture target per session: gpu-screen-recorder --list-monitors
+hyprland = DP-3
+x11      = DisplayPort-0           ; xrandr name
+
+[record]
+fps          = 60
+codec        = h264                ; VCN3 HEVC >> its H.264 per bit; no AV1 encode on RDNA2
+bitrate_kbps = 50000               ; CBR 1440p60; raise to 100000+ for a 4K monitor
+container    = mkv                 ; survives crashes, VFR-friendly in Kdenlive
+; one track per entry: system audio, mic.
+; If the headset is unplugged gsr can't start; use `default_output, default_input` instead.
+; List what's available: gpu-screen-recorder --list-audio-devices
+audio        = default_output, default_input
+encoder      = cpu                 ; cpu = x264 (h264 only); quality here comes from bitrate
+
+[replay]
+secs    = 300                      ; 50 Mbps x 300 s ~= 1.9 GB
+storage = ram                      ; ram | disk
+
+[camera]                           ; records only during `rec`
+device       =                     ; /dev/v4l/by-id/usb-...-video-index0 (never /dev/video0); empty = off
+fps          = 60
+bitrate_kbps = 8000
