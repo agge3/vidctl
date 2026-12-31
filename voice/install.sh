@@ -28,8 +28,8 @@ KEY_SRC="${SCRIPT_DIR}/self-sign/voice.key"
 CERT_SRC="${SCRIPT_DIR}/self-sign/voice.crt"
 
 # openrc
-RC_INIT_SRC="${SCRIPT_DIR}/voice.initd"
-RC_CONF_SRC="${SCRIPT_DIR}/voice.confd"
+RC_INIT_SRC="${SCRIPT_DIR}/openrc/init.d/voice"
+RC_CONF_SRC="${SCRIPT_DIR}/openrc/conf.d/voice"
 RC_SVC="voice"
 RC_INIT_PATH="/etc/init.d/${RC_SVC}"
 RC_CONF_PATH="/etc/conf.d/${RC_SVC}"

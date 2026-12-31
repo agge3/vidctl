@@ -36,10 +36,10 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
-		go func() {
+		go func(a string, ln net.Listener) {
 			log.Println("listening on https://" + a)
 			errs <- http.ServeTLS(ln, handler, TlsCertPath, TlsKeyPath)
-		}()
+		}(a, ln)
 	}
 
 	log.Fatal(<-errs)
