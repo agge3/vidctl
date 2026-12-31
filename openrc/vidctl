@@ -1,0 +1,27 @@
+#!/sbin/openrc-run
+# OpenRC user service: install to ~/.config/rc/init.d/vidctl
+#   rc-update --user add vidctl default
+
+name="vidctl"
+description="vidctl supervisor: parent of every recorder and viewer"
+
+# the vidctl entry script (the ~/.local/bin symlink is fine)
+VIDCTL="${VIDCTL:-${HOME}/.local/bin/vidctl}"
+LOG_DIR="${XDG_STATE_HOME:-${HOME}/.local/state}/vidctl"
+
+command="${VIDCTL}"
+command_args="_supervise"
+command_background=true
+pidfile="${XDG_RUNTIME_DIR}/${RC_SVCNAME}.pid"
+output_log="${LOG_DIR}/supervisor.log"
+error_log="${LOG_DIR}/supervisor.log"
+# SIGTERM: the supervisor stops every child (recorders get up to 10 s each to finalize)
+retry="TERM/30/KILL/5"
+
+depend() {
+        after pipewire wireplumber
+}
+
+start_pre() {
+        checkpath -d -m 0700 "${LOG_DIR}"
+}

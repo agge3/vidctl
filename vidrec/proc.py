@@ -31,7 +31,7 @@ class Verb(StrEnum):
     FILES = "files"
 
 def socket_path() -> Path:
-    return Path(os.environ["XDG_RUNTIME_DIR"]) / "vidrec" / "supervisor.sock"
+    return Path(os.environ["XDG_RUNTIME_DIR"]) / "vidctl" / "supervisor.sock"
 
 @contextmanager
 def lock(path: Path) -> Iterator[None]:

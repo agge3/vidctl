@@ -1,4 +1,4 @@
-# vidctl stream mediamtx - keys left out inherit [record] from vidrec.conf
+# vidctl stream mediamtx - keys left out inherit [record] from vidctl.conf
 [stream]
 url          = rtmp://127.0.0.1:1935/vidctl   ; MediaMTX on this host -> <SRV_DIR>/vidctl.m3u
 container    = flv                 ; rtmp carries flv

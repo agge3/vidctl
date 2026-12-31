@@ -1,4 +1,4 @@
-"""Backend registry: `backend = <name>` in vidrec.conf picks one. Add a line here per backend."""
+"""Backend registry: `backend = <name>` in vidctl.conf picks one. Add a line here per backend."""
 from __future__ import annotations
 
 import importlib

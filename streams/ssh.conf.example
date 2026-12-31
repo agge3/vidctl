@@ -1,4 +1,4 @@
-# vidctl stream ssh - keys left out inherit [record] from vidrec.conf
+# vidctl stream ssh - keys left out inherit [record] from vidctl.conf
 [stream]
 ; bitrate=: ffmpeg paces packets at 30 Mb/s instead of line-rate bursts (keyframes were the bursts)
 ; udp://<viewer-ip>:9000?pkt_size=1316&bitrate=30000000

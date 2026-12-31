@@ -50,7 +50,7 @@ class Recording:
 class Session(ABC):
     """The desktop session: which monitor key applies, and what has focus."""
 
-    name: str                            # key into [monitor] in vidrec.conf
+    name: str                            # key into [monitor] in vidctl.conf
 
     @abstractmethod
     def active_window(self) -> Window: ...
@@ -59,7 +59,7 @@ class Backend(ABC):
     """A recorder. Its processes are owned by the supervisor (proc.py); sockets and logs live under `run`."""
 
     def __init__(self, run: Path, stage: Path) -> None:
-        self.run = run                   # $XDG_RUNTIME_DIR/vidrec: sockets, logs
+        self.run = run                   # $XDG_RUNTIME_DIR/vidctl: sockets, logs
         self.stage = stage               # raw output lands here before app.save()
 
     # always-on replay buffer

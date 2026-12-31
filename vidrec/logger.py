@@ -6,7 +6,7 @@ from datetime import date
 
 # vidctl: default under XDG state (hotkeys have no meaningful cwd); LOG_DIR still overrides
 LOG_DIR = os.environ.get('LOG_DIR') or os.path.join(
-    os.environ.get('XDG_STATE_HOME') or os.path.expanduser('~/.local/state'), 'vidrec', 'logs')
+    os.environ.get('XDG_STATE_HOME') or os.path.expanduser('~/.local/state'), 'vidctl', 'logs')
 
 class MyLogger(logging.Logger):
     """

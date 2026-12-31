@@ -51,7 +51,7 @@ def main(argv: list[str]) -> int:
         if not rt:
             raise VidctlError("XDG_RUNTIME_DIR is not set")
 
-        run = Path(rt) / "vidrec"
+        run = Path(rt) / "vidctl"
         session = sessions.detect()
         cfg = config.load(session.name)
         logger.trace("vidctl %s: session %s, config %s, backend %s, runtime %s, logs %s",

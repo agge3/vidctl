@@ -1,4 +1,4 @@
-# ~/.config/vidrec/vidrec.conf
+# ~/.config/vidctl/vidctl.conf
 # Tuned for RX 6950 XT (VCN 3.0) + 31 GB RAM.
 
 [vidctl]

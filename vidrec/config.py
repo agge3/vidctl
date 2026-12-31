@@ -8,8 +8,8 @@ from pathlib import Path
 
 from .api import Capture, Replay, VidctlError
 
-CONF_DIR = Path(os.environ.get("VIDREC_CONF")    # e.g. VIDREC_CONF=. to run from the repo
-                or Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "vidrec")
+CONF_DIR = Path(os.environ.get("VIDCTL_CONF")    # e.g. VIDCTL_CONF=. to run from the repo
+                or Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "vidctl")
 
 class ConfigError(VidctlError): ...
 
@@ -105,11 +105,11 @@ def _stream(path: Path, record: Capture) -> Stream:
     )
 
 def load(session: str, conf_dir: Path = CONF_DIR) -> Config:
-    cp = _read(conf_dir / "vidrec.conf")
+    cp = _read(conf_dir / "vidctl.conf")
 
     root = _get(cp, "vidctl", "video_root")
     if root.startswith("<DRIVE>"):
-        raise ConfigError(f"set [vidctl] video_root in {conf_dir / 'vidrec.conf'}")
+        raise ConfigError(f"set [vidctl] video_root in {conf_dir / 'vidctl.conf'}")
 
     for k in ("fps", "codec", "bitrate_kbps", "container"):
         _get(cp, "record", k)            # required: fail naming the key, not with a TypeError

@@ -18,12 +18,12 @@ Output goes to `<video_root>/<rule>/<stamp>_<title>[_clip|_cam].mkv`. Each file 
 ## Install
 ```bash
 ln -s "$PWD/vidctl" ~/.local/bin/vidctl           # from the repo root
-install -Dm644 vidrec.conf.example ~/.config/vidrec/vidrec.conf
-install -Dm644 rules -t ~/.config/vidrec/
-install -Dm644 streams/mediamtx.conf.example ~/.config/vidrec/streams/mediamtx.conf
-$EDITOR ~/.config/vidrec/vidrec.conf          # set video_root, check [monitor]
+install -Dm644 vidctl.conf.example ~/.config/vidctl/vidctl.conf
+install -Dm644 rules -t ~/.config/vidctl/
+install -Dm644 streams/mediamtx.conf.example ~/.config/vidctl/streams/mediamtx.conf
+$EDITOR ~/.config/vidctl/vidctl.conf          # set video_root, check [monitor]
 ```
-Other stream targets: copy `streams/<name>.conf.example` to `~/.config/vidrec/streams/<name>.conf` and fill in the empty values.
+Other stream targets: copy `streams/<name>.conf.example` to `~/.config/vidctl/streams/<name>.conf` and fill in the empty values.
 
 Hotkeys for awesome, in `globalkeys` in rc.lua:
 ```lua
